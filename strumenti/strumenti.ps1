@@ -5,6 +5,7 @@
 #            Sassi in Bus (repo sassinbus, ramo main, C:\SASSINBUS): qui solo aggiorna/salva/copia, pubblica dal suo menu
 #  Avvio: doppio clic su "DeAngelisBus-Strumenti.bat"
 #  NB: testi senza accenti di proposito (compatibilita' PowerShell 5).
+#  28/11/2026: voci 11-13 per le modifiche con un ramo (test, GitHub, chiusura).
 #  28/11/2026: gestionale in <BASE>\gestionale (app nella cartella principale del repo); voce 10 per il passaggio.
 #  21/11/2026: chiavi Supabase nuove. Nei .env serve la chiave PUBLISHABLE (sb_publishable_...):
 #              se trova la vecchia chiave anon (eyJ...) la sostituisce chiedendola una volta sola.
@@ -213,11 +214,17 @@ function Aggiorna-Tutto {
 }
 
 # ---------- 3. salva (fine lavoro) ----------
+# push che funziona anche su un ramo nuovo (la prima volta serve -u origin <ramo>)
+function Push-Repo($cartella) {
+  $ramo = git -C $cartella branch --show-current
+  git -C $cartella rev-parse --abbrev-ref '@{u}' 2>$null | Out-Null
+  if ($LASTEXITCODE -eq 0) { git -C $cartella push } else { git -C $cartella push -u origin $ramo }
+}
 function Salva-Repo($cartella, $nome) {
   if (-not $cartella -or -not (Test-Path "$cartella\.git")) { Avviso "$nome non trovato su questo PC"; return }
   $modifiche = git -C $cartella status --porcelain
   if (-not $modifiche) {
-    git -C $cartella push 2>$null | Out-Null
+    Push-Repo $cartella 2>$null | Out-Null
     Ok "$nome - niente da salvare"; return
   }
   Write-Host "  $nome - file modificati:" -ForegroundColor White
@@ -231,7 +238,7 @@ function Salva-Repo($cartella, $nome) {
   $env_in = git -C $cartella diff --cached --name-only | Where-Object { $_ -match '(^|/)\.env(\.local|\.production)?$' }
   if ($env_in) { git -C $cartella reset -q; Errore "$nome - un .env stava per essere caricato: annullato. Aggiungi .env al .gitignore."; return }
   git -C $cartella commit -m $msg
-  git -C $cartella push
+  Push-Repo $cartella
   if ($LASTEXITCODE -eq 0) { Ok "$nome salvato su GitHub" } else { Errore "$nome - push non riuscito: leggi il messaggio qui sopra" }
 }
 function Salva-Tutto {
@@ -247,6 +254,14 @@ function Pubblica($cartella, $nome, $progetto, $ramo) {
   Titolo "PUBBLICA $nome"
   if (-not $cartella) { Errore "$nome non trovato su questo PC"; return }
   if (-not (Controlla-Env $cartella $nome)) { Errore "Pubblicazione annullata: senza .env corretto il sito online smetterebbe di funzionare."; return }
+  if ($progetto -eq $PAGES_GEST) {
+    $ramoAtt = git -C $cartella branch --show-current
+    if ($ramoAtt -and $ramoAtt -ne 'master') {
+      Avviso "Sei sul ramo '$ramoAtt', non su master: pubblicheresti una modifica non ancora controllata e unita."
+      Avviso "Di solito si pubblica dopo la voce 13 (Chiudi la modifica)."
+      if (-not (SiNo "Pubblico lo stesso questo ramo")) { return }
+    }
+  }
   if (-not (SiNo "Compilo e pubblico $nome online")) { return }
   Push-Location $cartella
   npm.cmd run build
@@ -384,6 +399,114 @@ function Scarica-Backup([switch]$Silenzioso) {
   if (-not $Silenzioso -and $r.copie.Count -gt 0) { Write-Host "  Ultima copia: $($r.copie[0].creato_il) ($([math]::Round($r.copie[0].dimensione/1KB)) KB)" }
 }
 
+# ---------- 11/12/13. modifiche al gestionale con un ramo ----------
+$URL_GEST_WEB = 'https://github.com/buonleo1-maker/deangelisbus-gestionale'
+function Prepara-Gestionale {
+  Stato-Postazione
+  if (-not $script:REPO_GEST) { Errore "Gestionale non trovato su questo PC (usa la voce 1 o la 10)"; return $null }
+  return $script:REPO_GEST
+}
+function Nome-Ramo($testo) {
+  $t = ($testo.ToLower() -replace '[^a-z0-9]+', '-').Trim('-')
+  if ($t.Length -gt 40) { $t = $t.Substring(0, 40).Trim('-') }
+  return $t
+}
+function Inizia-Modifica {
+  Titolo "INIZIA UNA MODIFICA AL GESTIONALE"
+  $g = Prepara-Gestionale; if (-not $g) { return }
+  $ramo = git -C $g branch --show-current
+  $mod = git -C $g status --porcelain
+  if ($ramo -ne 'master') {
+    Avviso "Sei gia' sulla modifica '$ramo'. Di solito prima la finisci (voce 12, poi 13)."
+    if (-not (SiNo "Vuoi comunque iniziarne una nuova partendo da master")) { return }
+    if ($mod) { Errore "Sul ramo '$ramo' ci sono file non salvati: salvali con la voce 12 prima di cambiare."; return }
+  }
+  if ($mod) {
+    Avviso "Ci sono file gia' modificati su master: li porto nella nuova modifica."
+    $mod | ForEach-Object { Write-Host "     $_" }
+  } else {
+    git -C $g switch -q master
+    git -C $g pull --no-edit
+    if ($LASTEXITCODE -ne 0) { Errore "Aggiornamento da GitHub non riuscito: leggi il messaggio qui sopra"; return }
+  }
+  $testo = Chiedi "Cosa vuoi modificare? Poche parole (es. stampa turni firefox)"
+  $nuovo = Nome-Ramo $testo
+  if (-not $nuovo) { Avviso "Nessun nome: annullato."; return }
+  git -C $g show-ref --verify --quiet "refs/heads/$nuovo"
+  if ($LASTEXITCODE -eq 0) { Errore "Esiste gia' una modifica di nome '$nuovo': scegli un altro nome."; return }
+  git -C $g switch -c $nuovo
+  if ($LASTEXITCODE -ne 0) { Errore "Ramo non creato: leggi il messaggio qui sopra"; return }
+  Ok "Modifica '$nuovo' iniziata. Lavora nella cartella $g"
+  Write-Host "  Quando hai finito e provato: voce 12 (Proponi la modifica)." -ForegroundColor White
+}
+function Proponi-Modifica {
+  Titolo "PROPONI LA MODIFICA (test, salvataggio, GitHub)"
+  $g = Prepara-Gestionale; if (-not $g) { return }
+  $ramo = git -C $g branch --show-current
+  if ($ramo -eq 'master') { Errore "Sei su master: prima inizia una modifica con la voce 11."; return }
+  Write-Host "  Modifica: $ramo" -ForegroundColor White
+  # 1. test automatici
+  Write-Host "  Lancio i test automatici..."
+  Push-Location $script:APP_GEST
+  npm.cmd test
+  $test = $LASTEXITCODE
+  Pop-Location
+  if ($test -ne 0) { Errore "Test NON superati: la modifica cambia un calcolo. Correggi (o aggiorna il test se la regola e' cambiata davvero) e rifai la voce 12."; return }
+  Ok "Test superati"
+  # 2. salvataggio con descrizione
+  $mod = git -C $g status --porcelain
+  if ($mod) {
+    Write-Host "  File modificati:" -ForegroundColor White
+    $mod | ForEach-Object { Write-Host "     $_" }
+    if ($mod -match '(^|[\\/ ])\.env(\.local|\.production)?$') { Errore "C'e' un file .env nell'elenco: NON lo carico. Controlla il .gitignore."; return }
+    Write-Host "  Descrizione: dove + cosa, es. 'Stampa turni: aggiunti bordi e logo in Firefox'" -ForegroundColor White
+    $msg = (Chiedi "Descrizione").Trim()
+    while ($msg.Length -lt 12 -or $msg -match '^(?i)(aggiorna|aggiornamento|fix|migliorie|modifiche)\.?$') {
+      Avviso "Troppo generica: scrivi dove e cosa hai cambiato."
+      $msg = (Chiedi "Descrizione").Trim()
+    }
+    git -C $g add -A
+    $env_in = git -C $g diff --cached --name-only | Where-Object { $_ -match '(^|/)\.env(\.local|\.production)?$' }
+    if ($env_in) { git -C $g reset -q; Errore "Un .env stava per essere caricato: annullato."; return }
+    git -C $g commit -q -m $msg
+    if ($LASTEXITCODE -ne 0) { Errore "Salvataggio non riuscito: leggi il messaggio qui sopra"; return }
+    Ok "Salvato: $msg"
+  }
+  $nuovi = git -C $g rev-list --count "origin/master..HEAD" 2>$null
+  if (-not $nuovi -or [int]$nuovi -eq 0) { Avviso "Questa modifica non contiene ancora niente di nuovo rispetto a master."; return }
+  # 3. invio a GitHub e pagina della pull request
+  Push-Repo $g
+  if ($LASTEXITCODE -ne 0) { Errore "Invio a GitHub non riuscito: leggi il messaggio qui sopra"; return }
+  Ok "Modifica inviata a GitHub ($nuovi salvataggi)"
+  $url = "$URL_GEST_WEB/compare/master...${ramo}?expand=1"
+  Write-Host "  Si apre GitHub. Se e' la prima volta per questa modifica:" -ForegroundColor White
+  Write-Host "    1) scheda 'Files changed': rileggi le righe cambiate"
+  Write-Host "    2) 'Create pull request', poi 'Merge pull request' e 'Confirm merge'"
+  Write-Host "    3) torna qui e usa la voce 13 (Chiudi la modifica)"
+  Write-Host "  (Se la pull request c'era gia', GitHub mostra quella: i nuovi salvataggi sono gia' dentro.)"
+  Start-Process $url
+}
+function Chiudi-Modifica {
+  Titolo "CHIUDI LA MODIFICA (dopo l'unione su GitHub)"
+  $g = Prepara-Gestionale; if (-not $g) { return }
+  $ramo = git -C $g branch --show-current
+  if ($ramo -eq 'master') { Ok "Sei gia' su master: niente da chiudere."; return }
+  if (git -C $g status --porcelain) { Errore "Sul ramo '$ramo' ci sono file non salvati: usa prima la voce 12."; return }
+  git -C $g fetch -q --prune
+  git -C $g switch -q master
+  git -C $g pull --no-edit
+  if ($LASTEXITCODE -ne 0) { Errore "Aggiornamento di master non riuscito: leggi il messaggio qui sopra"; return }
+  git -C $g branch -d $ramo 2>$null | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    git -C $g switch -q $ramo
+    Errore "La modifica '$ramo' non risulta ancora unita su GitHub: torno sul ramo, niente e' stato cancellato."
+    Write-Host "  Apri la pull request su GitHub, fai 'Merge pull request', poi rifai la voce 13." -ForegroundColor White
+    return
+  }
+  Ok "Modifica '$ramo' chiusa: sei su master aggiornato"
+  if (SiNo "Pubblico ora il gestionale online (come la voce 5)") { Pubblica $script:APP_GEST 'GESTIONALE' $PAGES_GEST $null }
+}
+
 # ---------- 10. passaggio alla nuova cartella del gestionale (una volta per PC/chiavetta) ----------
 function Passa-NuovaCartella {
   Titolo "PASSAGGIO ALLA NUOVA CARTELLA DEL GESTIONALE"
@@ -502,6 +625,10 @@ while ($true) {
   if (-not (Test-Path "$GEST_NUOVA\.git")) {
     Write-Host "  10) Passa alla nuova cartella del gestionale ($GEST_NUOVA)  <-- da fare una volta" -ForegroundColor Yellow
   }
+  Write-Host "  --- modifiche al gestionale ---"
+  Write-Host "  11) Inizia una modifica      (crea il ramo)"
+  Write-Host "  12) Proponi la modifica      (test + salva + apre GitHub)"
+  Write-Host "  13) Chiudi la modifica       (dopo l'unione su GitHub; poi pubblica)"
   Write-Host "   0) Esci"
   $scelta = Chiedi "Scelta"
   switch ($scelta) {
@@ -515,6 +642,9 @@ while ($true) {
     '8' { Collegamento-Desktop }
     '9' { Scarica-Backup }
     '10' { Passa-NuovaCartella }
+    '11' { Inizia-Modifica }
+    '12' { Proponi-Modifica }
+    '13' { Chiudi-Modifica }
     '0' {
       if ($SU_USB) {
         Stato-Postazione
