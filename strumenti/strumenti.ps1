@@ -5,6 +5,7 @@
 #            Sassi in Bus (repo sassinbus, ramo main, C:\SASSINBUS): qui solo aggiorna/salva/copia, pubblica dal suo menu
 #  Avvio: doppio clic su "DeAngelisBus-Strumenti.bat"
 #  NB: testi senza accenti di proposito (compatibilita' PowerShell 5).
+#  28/11/2026: gestionale in <BASE>\gestionale (app nella cartella principale del repo); voce 10 per il passaggio.
 #  21/11/2026: chiavi Supabase nuove. Nei .env serve la chiave PUBLISHABLE (sb_publishable_...):
 #              se trova la vecchia chiave anon (eyJ...) la sostituisce chiedendola una volta sola.
 # =====================================================================
@@ -30,6 +31,9 @@ $BACKUP_DA_TENERE = 1                    # copie del database tenute su PC/chiav
 $SASSINBUS   = if ($SU_USB) { Join-Path $BASE 'sassinbus' } else { Join-Path $env:SystemDrive 'SASSINBUS' }
 # Cartelle da copiare sulla chiavetta oltre ai progetti (chiave di firma Android e materiale del Play Store)
 $EXTRA_USB   = @(@((Join-Path $env:SystemDrive 'DEANGELISBUS\CHIAVI'), 'CHIAVI'), @((Join-Path $env:SystemDrive 'DEANGELISBUS\PLAYSTORE'), 'PLAYSTORE'))
+# 28/11/2026: il gestionale ha la app nella cartella principale del repo e si tiene in <BASE>\gestionale
+# (prima: <BASE>\2-SORGENTE-APP\2-SORGENTE-APP\2-SORGENTE-APP). Il passaggio si fa una volta per PC con la voce 10.
+$GEST_NUOVA  = Join-Path $BASE 'gestionale'
 
 function Titolo($t) { Write-Host ''; Write-Host ('=' * 64) -ForegroundColor DarkCyan; Write-Host "  $t" -ForegroundColor Cyan; Write-Host ('=' * 64) -ForegroundColor DarkCyan }
 function Ok($t)     { Write-Host "  [OK] $t" -ForegroundColor Green }
@@ -41,6 +45,8 @@ function SiNo($t)   { $r = Read-Host "  $t (s/n)"; return ($r -match '^[sSyY]') 
 # ---------- dove sono i progetti su questo PC ----------
 function Trova-RepoGestionale {
   # Cerca il repository del gestionale sotto BASE (fino a 2 livelli), SALTANDO archivi, backup e copie vecchie.
+  # La cartella nuova <BASE>\gestionale, se c'e', ha sempre la precedenza.
+  if ((Test-Path "$GEST_NUOVA\.git") -and (Test-Path "$GEST_NUOVA\src\components\AdminShell.tsx")) { return $GEST_NUOVA }
   $escludi = '(?i)archivio|backup|bkp|old|copia|vecchi|solo-pagine|node_modules|usb-v21|dist'
   $cand = @()
   $cand += Get-ChildItem $BASE -Directory -Force -ErrorAction SilentlyContinue |
@@ -147,10 +153,9 @@ function Prima-Installazione {
   Stato-Postazione
   if ($script:REPO_GEST) { Ok "Gestionale gia' presente in $($script:REPO_GEST)" }
   else {
-    $dest = "$BASE\2-SORGENTE-APP\2-SORGENTE-APP"
+    $dest = $GEST_NUOVA
     Avviso "Il gestionale (come repository Git) non e' presente in ${BASE}: lo scarico da GitHub."
-    if (Test-Path $dest) { Avviso "La cartella $dest esiste ma non e' il gestionale: la rinomino in $dest-vecchia"; Rename-Item $dest "$dest-vecchia" }
-    if (-not (Test-Path "$BASE\2-SORGENTE-APP")) { New-Item -ItemType Directory "$BASE\2-SORGENTE-APP" | Out-Null }
+    if (Test-Path $dest) { Avviso "La cartella $dest esiste ma non e' il gestionale: la rinomino in $dest-vecchia"; Move-Item $dest "$dest-vecchia" }
     Write-Host "  Scarico il gestionale (ramo master)..."
     git clone -b master $URL_GEST $dest
     Stato-Postazione
@@ -379,6 +384,98 @@ function Scarica-Backup([switch]$Silenzioso) {
   if (-not $Silenzioso -and $r.copie.Count -gt 0) { Write-Host "  Ultima copia: $($r.copie[0].creato_il) ($([math]::Round($r.copie[0].dimensione/1KB)) KB)" }
 }
 
+# ---------- 10. passaggio alla nuova cartella del gestionale (una volta per PC/chiavetta) ----------
+function Passa-NuovaCartella {
+  Titolo "PASSAGGIO ALLA NUOVA CARTELLA DEL GESTIONALE"
+  Write-Host "  Nuova cartella: $GEST_NUOVA" -ForegroundColor White
+  if (Test-Path "$GEST_NUOVA\.git") { Ok "Il gestionale e' gia' in ${GEST_NUOVA}: niente da fare."; return }
+  if (-not (Controlla-Programmi)) { Avviso "Installa i programmi mancanti, chiudi e riapri, poi ripeti."; return }
+  Stato-Postazione
+  $vecchio = $script:REPO_GEST
+  $appVecchia = $script:APP_GEST
+
+  # 1. niente deve restare solo sul PC: salvo prima su GitHub
+  if ($vecchio) {
+    Ok "Gestionale attuale: $vecchio"
+    if (git -C $vecchio status --porcelain) {
+      Avviso "Nella cartella attuale ci sono modifiche non salvate: le salvo su GitHub prima del passaggio."
+      Salva-Repo $vecchio 'Gestionale (cartella attuale)'
+      if (git -C $vecchio status --porcelain) { Errore "Ci sono ancora modifiche non salvate: passaggio annullato, niente e' stato toccato."; return }
+    }
+    git -C $vecchio fetch -q 2>$null
+    $avanti = git -C $vecchio rev-list --count '@{u}..HEAD' 2>$null
+    if ($avanti -and [int]$avanti -gt 0) {
+      Avviso "$avanti modifiche salvate solo su questo PC: le mando su GitHub."
+      git -C $vecchio push
+      if ($LASTEXITCODE -ne 0) { Errore "Invio a GitHub non riuscito: passaggio annullato, niente e' stato toccato."; return }
+    }
+    Ok "Tutto il lavoro della cartella attuale e' su GitHub"
+  } else {
+    Avviso "Non trovo un gestionale esistente su questo PC: lo scarico direttamente nella nuova cartella."
+  }
+
+  # 2. scarico il gestionale nella nuova cartella
+  Write-Host "  Scarico il gestionale (ramo master) in $GEST_NUOVA..."
+  git clone -b master $URL_GEST $GEST_NUOVA
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$GEST_NUOVA\.git")) { Errore "Download non riuscito: leggi il messaggio qui sopra. La cartella attuale non e' stata toccata."; return }
+  if (-not (Test-Path "$GEST_NUOVA\src\components\AdminShell.tsx")) {
+    Errore "Su GitHub (ramo master) il gestionale non ha ancora la nuova struttura: la riorganizzazione non e' stata unita."
+    Avviso "Tolgo la copia appena scaricata. Riprova dopo aver unito la pull request 'Riorganizzazione repo'."
+    Remove-Item $GEST_NUOVA -Recurse -Force -ErrorAction SilentlyContinue
+    return
+  }
+  Ok "Gestionale scaricato in $GEST_NUOVA"
+
+  # 3. file .env (non sta su GitHub): lo prendo dalla cartella attuale
+  $copiati = 0
+  if ($vecchio) {
+    $envs = @(Get-ChildItem $vecchio -Recurse -Depth 3 -Force -File -Include '.env', '.env.local', '.env.production' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '(?i)node_modules|usb-v21|archivio' } |
+              Where-Object { (Get-Content $_.FullName -Raw) -match $PROGETTO_SB })
+    # prima quelli della cartella dell'app che usavi, poi i piu' recenti
+    $envs = @($envs | Sort-Object @{ Expression = { if ($appVecchia -and $_.DirectoryName -eq $appVecchia) { 0 } else { 1 } } }, @{ Expression = { $_.LastWriteTime }; Descending = $true })
+    foreach ($nome in @('.env', '.env.local', '.env.production')) {
+      $f = $envs | Where-Object { $_.Name -eq $nome } | Select-Object -First 1
+      if ($f) { Copy-Item $f.FullName (Join-Path $GEST_NUOVA $nome); Ok "Copiato $nome da $($f.DirectoryName)"; $copiati++ }
+    }
+  }
+  if ($copiati -eq 0) {
+    Avviso "Non ho trovato il file .env nella cartella attuale: lo creo."
+    $k = Chiedi-ChiavePublishable
+    if ($k) { Scrivi-Env $GEST_NUOVA $k; Ok "Creato il file .env" } else { Errore "Senza chiave non posso creare il .env: rifai la voce 10 piu' tardi." }
+  }
+  Migra-ChiaveEnv $GEST_NUOVA 'Gestionale'
+  if (-not (Controlla-Env $GEST_NUOVA 'Gestionale')) { Errore "Il .env della nuova cartella non e' corretto: la cartella attuale resta com'e'. Sistemalo e rifai la voce 10."; return }
+
+  # 4. librerie e compilazione di prova
+  Push-Location $GEST_NUOVA
+  Write-Host "  Installo le librerie (qualche minuto, sulla chiavetta anche di piu')..."
+  npm.cmd install --no-audit --no-fund
+  if ($LASTEXITCODE -ne 0) { Pop-Location; Errore "Installazione librerie non riuscita: leggi il messaggio qui sopra. La cartella attuale resta com'e'."; return }
+  Write-Host "  Compilazione di prova..."
+  npm.cmd run build
+  $build = $LASTEXITCODE
+  Pop-Location
+  if ($build -ne 0) { Errore "La compilazione nella nuova cartella non riesce: la cartella attuale resta com'e'. Copia il messaggio qui sopra e chiedi aiuto."; return }
+  Ok "Compilazione di prova riuscita"
+
+  # 5. metto da parte la cartella vecchia (NON la cancello)
+  if ($vecchio) {
+    $rel = $vecchio.Substring($BASE.Length).TrimStart('\')
+    $top = $rel.Split('\')[0]
+    $topPath = Join-Path $BASE $top
+    if ($top -and $topPath -ne $GEST_NUOVA) {
+      $arch = Join-Path $BASE ("ARCHIVIO-" + $top + "-" + (Get-Date -Format 'yyyy-MM-dd'))
+      if (SiNo "Sposto la cartella vecchia $topPath in $arch (non viene cancellata)") {
+        try { Move-Item $topPath $arch -ErrorAction Stop; Ok "Cartella vecchia spostata in $arch" }
+        catch { Errore "Non riesco a spostarla (forse e' aperta in un editor o in un terminale): chiudili e rinominala a mano in $arch" }
+      } else { Avviso "Lasciata dov'e': il menu usa comunque la nuova cartella. Spostala o cancellala tu quando vuoi." }
+    }
+  }
+  Stato-Postazione
+  Ok "Fatto. Da ora il gestionale e' in $GEST_NUOVA (apri l'editor su questa cartella)."
+}
+
 # ---------- avvio ----------
 $sd = git config --global --get-all safe.directory 2>$null
 if (-not ($sd -contains '*')) { git config --global --add safe.directory '*' }   # evita il blocco di Git su chiavette
@@ -402,6 +499,9 @@ while ($true) {
   Write-Host "   7) Controllo di questa postazione"
   Write-Host "   8) Crea collegamento sul Desktop"
   Write-Host "   9) Scarica i backup del database (copie su questo PC/chiavetta)"
+  if (-not (Test-Path "$GEST_NUOVA\.git")) {
+    Write-Host "  10) Passa alla nuova cartella del gestionale ($GEST_NUOVA)  <-- da fare una volta" -ForegroundColor Yellow
+  }
   Write-Host "   0) Esci"
   $scelta = Chiedi "Scelta"
   switch ($scelta) {
@@ -414,6 +514,7 @@ while ($true) {
     '7' { Controllo }
     '8' { Collegamento-Desktop }
     '9' { Scarica-Backup }
+    '10' { Passa-NuovaCartella }
     '0' {
       if ($SU_USB) {
         Stato-Postazione
