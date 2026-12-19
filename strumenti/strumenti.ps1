@@ -397,6 +397,24 @@ function Scarica-Backup([switch]$Silenzioso) {
   $tot = (Get-ChildItem $BACKUP_DIR -Filter '*.json.gz' -ErrorAction SilentlyContinue).Count
   Ok "Backup database: $nuove copie nuove scaricate, $tolte file vecchi tolti, $tot copia in $BACKUP_DIR"
   if (-not $Silenzioso -and $r.copie.Count -gt 0) { Write-Host "  Ultima copia: $($r.copie[0].creato_il) ($([math]::Round($r.copie[0].dimensione/1KB)) KB)" }
+
+  # File caricati nel gestionale (preventivi liberi, report): copiati in BACKUP-DATABASE\FILE.
+  # Si aggiungono soltanto: dal PC/chiavetta non viene mai cancellato nulla.
+  $fileDir = Join-Path $BACKUP_DIR 'FILE'
+  $fileNuovi = 0; $fileErr = 0
+  foreach ($a in @($r.allegati)) {
+    if (-not $a -or -not $a.url -or -not $a.percorso) { continue }
+    $rel = ($a.percorso -replace '/', '\')
+    if ($rel -match '\.\.' -or $rel -match ':') { continue }   # percorsi strani: saltati
+    $dest = Join-Path $fileDir $rel
+    if ((Test-Path $dest) -and ((Get-Item $dest).Length -eq [int64]$a.dimensione)) { continue }
+    try {
+      New-Item -ItemType Directory -Force (Split-Path $dest -Parent) | Out-Null
+      Invoke-WebRequest -Uri $a.url -OutFile $dest -UseBasicParsing -TimeoutSec 300; $fileNuovi++
+    } catch { $fileErr++; Avviso "File non scaricato: $($a.percorso)" }
+  }
+  $fileTot = if (Test-Path $fileDir) { @(Get-ChildItem $fileDir -File -Recurse).Count } else { 0 }
+  Ok "File del gestionale: $fileNuovi nuovi scaricati, $fileTot in totale in $fileDir"
 }
 
 # ---------- 11/12/13. modifiche al gestionale con un ramo ----------
