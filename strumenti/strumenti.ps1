@@ -415,6 +415,30 @@ function Scarica-Backup([switch]$Silenzioso) {
   }
   $fileTot = if (Test-Path $fileDir) { @(Get-ChildItem $fileDir -File -Recurse).Count } else { 0 }
   Ok "File del gestionale: $fileNuovi nuovi scaricati, $fileTot in totale in $fileDir"
+  Copia-Backup-Cloud
+}
+
+# Terza copia dei backup nella cartella di Google Drive sul PC (app Google Drive per desktop).
+# Non serve la chiavetta. La chiave di download (chiave-backup.txt) NON viene copiata nel cloud.
+function Cartelle-Cloud {
+  $c = @()
+  $gd = @()
+  foreach ($d in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) { $gd += (Join-Path $d.Root 'Il mio Drive'); $gd += (Join-Path $d.Root 'My Drive') }
+  $gd += (Join-Path $env:USERPROFILE 'Il mio Drive'); $gd += (Join-Path $env:USERPROFILE 'My Drive'); $gd += (Join-Path $env:USERPROFILE 'Google Drive')
+  foreach ($p in $gd) { if ((Test-Path $p) -and ($c -notcontains $p)) { $c += $p } }
+  return $c
+}
+
+function Copia-Backup-Cloud {
+  $ultima = @(Get-ChildItem $BACKUP_DIR -Filter 'backup-*.json.gz' -File -ErrorAction SilentlyContinue)
+  if ($ultima.Count -eq 0) { Avviso "Copia sul cloud saltata: nessun backup del database su questo PC."; return }
+  $cloud = @(Cartelle-Cloud)
+  if ($cloud.Count -eq 0) { Avviso "Copia su Google Drive saltata: Google Drive per desktop non trovato su questo PC (i backup restano su Supabase e sul PC)."; return }
+  foreach ($radice in $cloud) {
+    $dest = Join-Path $radice 'DEANGELISBUS-BACKUP'
+    robocopy $BACKUP_DIR $dest /MIR /XF 'chiave-backup.txt' /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    if ($LASTEXITCODE -lt 8) { Ok "Backup copiati anche su Google Drive: $dest" } else { Avviso "Copia in $dest con errori (codice $LASTEXITCODE)" }
+  }
 }
 
 # ---------- 11/12/13. modifiche al gestionale con un ramo ----------
