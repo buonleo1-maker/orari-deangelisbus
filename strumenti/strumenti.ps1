@@ -31,7 +31,7 @@ $BACKUP_DA_TENERE = 1                    # copie del database tenute su PC/chiav
 # Sul PC: C:\SASSINBUS  -  sulla chiavetta: <chiavetta>\DEANGELISBUS-USB-v21\sassinbus
 $SASSINBUS   = if ($SU_USB) { Join-Path $BASE 'sassinbus' } else { Join-Path $env:SystemDrive 'SASSINBUS' }
 # Cartelle da copiare sulla chiavetta oltre ai progetti (chiave di firma Android e materiale del Play Store)
-$EXTRA_USB   = @(@((Join-Path $env:SystemDrive 'DEANGELISBUS\CHIAVI'), 'CHIAVI'), @((Join-Path $env:SystemDrive 'DEANGELISBUS\PLAYSTORE'), 'PLAYSTORE'))
+$EXTRA_USB   = @(@((Join-Path $env:SystemDrive 'DEANGELISBUS\CHIAVI'), 'CHIAVI'), @((Join-Path $env:SystemDrive 'DEANGELISBUS\PLAYSTORE'), 'PLAYSTORE'), @((Join-Path $env:SystemDrive 'DEANGELISBUS\BACKUP-DATABASE'), 'BACKUP-DATABASE'))
 # 28/11/2026: il gestionale ha la app nella cartella principale del repo e si tiene in <BASE>\gestionale
 # (prima: <BASE>\2-SORGENTE-APP\2-SORGENTE-APP\2-SORGENTE-APP). Il passaggio si fa una volta per PC con la voce 10.
 $GEST_NUOVA  = Join-Path $BASE 'gestionale'
